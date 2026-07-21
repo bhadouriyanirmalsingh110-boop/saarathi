@@ -178,6 +178,13 @@ class TestRides:
         assert by_id[r2["id"]]["outcome"] == "crash"
         assert by_id[r3["id"]]["outcome"] == "crash"
 
+    def test_list_rides_empty_user_returns_empty_array(self, s):
+        # N+1 fix: empty user should return [] (not 500)
+        uid = f"TEST_empty_{uuid.uuid4().hex[:8]}"
+        r = s.get(f"{BASE_URL}/api/rides/{uid}")
+        assert r.status_code == 200
+        assert r.json() == []
+
     def test_end_nonexistent_ride(self, s):
         r = s.post(f"{BASE_URL}/api/rides/nonexistent-xyz/end", json={})
         assert r.status_code == 404
