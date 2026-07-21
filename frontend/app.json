@@ -1,16 +1,21 @@
 {
   "expo": {
-    "name": "frontend",
+    "name": "Saarthi",
     "slug": "frontend",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "frontend",
-    "userInterfaceStyle": "automatic",
+    "userInterfaceStyle": "dark",
     "newArchEnabled": true,
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.emergent.appdevhub.dxn4jq"
+      "bundleIdentifier": "com.emergent.appdevhub.dxn4jq",
+      "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "Track your ride and share location during SOS",
+        "NSLocationAlwaysAndWhenInUseUsageDescription": "Guardian monitors your ride safety",
+        "NSMotionUsageDescription": "Detect crashes using motion sensors"
+      }
     },
     "android": {
       "adaptiveIcon": {
@@ -18,7 +23,12 @@
         "backgroundColor": "#000000"
       },
       "edgeToEdgeEnabled": true,
-      "package": "com.emergent.appdevhub.dxn4jq"
+      "package": "com.emergent.appdevhub.dxn4jq",
+      "permissions": [
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_NETWORK_STATE"
+      ]
     },
     "web": {
       "bundler": "metro",
@@ -34,6 +44,12 @@
           "imageWidth": 200,
           "resizeMode": "contain",
           "backgroundColor": "#000000"
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationAlwaysAndWhenInUsePermission": "Guardian monitors your ride and shares location during SOS."
         }
       ]
     ],
