@@ -81,8 +81,7 @@ export default function ActiveRide() {
       current = await api.startRide(uid);
     }
     setRide(current);
-    startedAtRef.current = Date.now() - new Date().getTimezoneOffset() * 0; // just use now
-    // For a resumed ride, compute duration from started_at
+    // Compute duration from ride.started_at (works for both new and resumed rides)
     const startedMs = new Date(current.started_at).getTime();
     startedAtRef.current = startedMs;
 

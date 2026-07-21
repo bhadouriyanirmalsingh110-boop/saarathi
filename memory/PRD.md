@@ -1,7 +1,7 @@
 # Saarthi — Bike Rider Safety App
 
 ## Overview
-Saarthi is a premium, safety-focused mobile app for bike riders. It offers Guardian Mode (crash detection), GPS ride tracking, one-tap Emergency SOS, and a family/emergency-contact directory. Dark automotive-inspired UI, no auth in MVP.
+Saarthi is a premium, safety-focused mobile app for bike riders. Automotive-inspired dark UI, calm and trustworthy, communicates safety before technology. Guardian auto-activates on Start Ride — no manual toggle. No auth in MVP.
 
 ## Tech Stack
 - Frontend: Expo Router (SDK 54), React Native, react-native-reanimated, react-native-svg
@@ -11,61 +11,73 @@ Saarthi is a premium, safety-focused mobile app for bike riders. It offers Guard
 - Storage: MongoDB (contacts, rides, settings, sos_events)
 
 ## Features
-### Home (Guardian dashboard)
-- Guardian Active status card with big switch (turns on accelerometer-based crash detection)
-- GPS / Network / Battery status tiles
-- Primary "Start Ride" button
-- Secondary "Emergency SOS" button
-- Family count pill in header
+
+### Home
+- **Status card** (large rounded, high contrast):
+  - Idle: `STATUS · Ready · Press Start Ride to activate Guardian.`
+  - Ride in progress (detected via backend active ride): `Guardian Active · Monitoring your journey` with soft green glow animation
+- **Status tiles**:
+  - GPS: Off · Searching... · Connected · Weak Signal
+  - Network: Connected · Weak · Offline
+  - Battery: percentage
+- **Low battery banner** (yellow) when battery < 20% and not charging
+- **Start Ride** – largest green primary button; activates Guardian on press
+- **Emergency SOS** – secondary red button with **3-second hold-to-activate** (progress bar + haptic)
+- Fade-in on mount, soft press animation
 
 ### Active Ride
-- Sticky "Guardian Active — Monitoring your journey" banner + End button
-- Huge live speed readout (km/h)
-- Distance, Duration, Max speed metrics
-- GPS point counter
-- Fixed red **EMERGENCY SOS** at the bottom
+- Sticky top banner: `Guardian Active · Monitoring your journey` (pulsing green dot)
+- Big Current Speed (km/h)
+- Duration + Distance metrics
+- Current GPS status chip (Searching/Connected/Weak)
+- Bottom: Emergency SOS (hold 3s) + End Ride
 
 ### History
-- Total distance & time summary
-- List of past rides with status badges: `SAFE RIDE`, `SOS TRIGGERED`, `CRASH DETECTED`
-- Tap into ride detail with mini route SVG map + stats
+- Summary cards: total distance, total time
+- Ride list with:
+  - Status badge with colored dot: **Safe Ride** (green), **SOS Triggered** (orange), **Crash Detected** (red)
+  - Date and Time (separate)
+  - Distance and Duration icons + values
 
 ### Family
-- CRUD emergency contacts (name, phone, relationship, primary flag)
-- Relationship picker chips: Father, Mother, Wife, Husband, Child, Friend, Other
+- CRUD emergency contacts with primary flag
+- Relationship chip picker: Father, Mother, Wife, Husband, Child, Brother, Sister, Friend, Other
 - Call / edit / delete actions per contact
-- Primary contact called first in SOS
 
-### SOS
-- Countdown overlay (configurable, default 15s) with pulsing red ring
-- Auto-fires on countdown end → logs event + opens native SMS composer with map link to primary contact
-- "Send now" and "I'm OK, cancel" buttons
-- Auto-triggered on accelerometer spike (>3g) when Guardian is on
-- After firing: shows "Call {name}" button
+### SOS (overlay)
+- Configurable countdown ring (default 15s), pulsing red
+- Auto-fires on countdown: logs SOS event + opens native SMS composer with map link to primary contact
+- Auto-triggered on accelerometer spike (>3g) during a ride
+- Buttons: Send now, Cancel, Call {primary}
 
-### Settings
-- Rider profile: display name, blood group, medical notes
-- Crash sensitivity (Low / Medium / High)
-- SOS countdown (10s / 15s / 20s / 30s)
-- Auto-share location toggle
-- Haptic feedback toggle
-- About section
+### Settings (grouped)
+- **Guardian Mode** – display name, blood group, medical notes, auto-share location, haptics
+- **Crash Sensitivity** – Low / Medium / High + SOS countdown (10/15/20/30s)
+- **Emergency Contacts** – link to Family tab, shows count + primary
+- **Permissions** – Location status (Enable/Granted), Motion & Sensors row, Open system settings
+- **About Saarthi** – version, "how it works" summary
 
 ## API Endpoints (`/api` prefix)
 - `GET /` — health
 - Contacts: `POST /contacts`, `GET /contacts/{user_id}`, `PATCH /contacts/{id}`, `DELETE /contacts/{id}`
-- Rides: `POST /rides/start`, `POST /rides/{id}/end`, `GET /rides/{user_id}` (includes `outcome`), `GET /ride/{id}`, `DELETE /ride/{id}`
+- Rides: `POST /rides/start`, `POST /rides/{id}/end`, `GET /rides/{user_id}` (includes computed `outcome`), `GET /ride/{id}`, `DELETE /ride/{id}`
 - Settings: `GET /settings/{user_id}`, `PATCH /settings/{user_id}` (upsert)
 - SOS: `POST /sos`, `GET /sos/{user_id}`, `POST /sos/{id}/resolve`
 
-## Data Model Notes
-- `user_id` is device-generated (AsyncStorage), no auth
-- `Ride.outcome` computed at read-time from SOS events referencing `ride_id`
+## Data Model
+- `user_id` – device-generated (AsyncStorage), no auth
+- `Ride.outcome` – computed at read time: `safe` | `sos` | `crash` (crash > sos > safe)
 - All datetimes stored as ISO8601 UTC strings
 
+## Design
+- True black (#000) backgrounds, charcoal cards (#121212)
+- Emerald green (#10B981) for safe/active, red (#EF4444) for emergency, amber (#F59E0B) for warnings
+- Off-white text (#E1E1E1) — no pure white to reduce halation
+- Large rounded corners, minimal typography, high contrast, no unnecessary graphics
+- Fade transitions, soft press scale, subtle glow on Guardian active
+
 ## Not Included / Deferred
-- Real map (skipped — used stylized SVG mini-map to avoid Google Maps API dependency)
-- Third-party integrations (SMS runs via native composer)
+- Real map (uses stylized SVG polyline in ride detail)
 - Auth (no login in MVP)
 - Background location during app-killed states (requires dev build)
 
