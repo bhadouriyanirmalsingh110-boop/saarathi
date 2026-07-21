@@ -1,10 +1,12 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import * as Location from "expo-location";
+import { Accelerometer } from "expo-sensors";
 import { useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import Animated, {
+  Easing,
   useAnimatedStyle,
   useSharedValue,
   withRepeat,
@@ -13,6 +15,7 @@ import Animated, {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { api, Ride, TrackPoint } from "@/src/api";
+import { SosHoldButton } from "@/src/components/SosHoldButton";
 import { colors, radius, spacing } from "@/src/theme";
 import { getUserId } from "@/src/user";
 
@@ -36,6 +39,8 @@ function fmtDur(sec: number) {
   return `${m}:${String(ss).padStart(2, "0")}`;
 }
 
+type GpsState = "searching" | "connected" | "weak" | "off";
+
 export default function ActiveRide() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -44,16 +49,21 @@ export default function ActiveRide() {
   const [distance, setDistance] = useState(0);
   const [duration, setDuration] = useState(0);
   const [speed, setSpeed] = useState(0);
-  const [maxSpeed, setMaxSpeed] = useState(0);
+  const [gps, setGps] = useState<GpsState>("searching");
   const startedAtRef = useRef<number>(0);
   const subRef = useRef<Location.LocationSubscription | null>(null);
   const tickRef = useRef<any>(null);
+  const accelRef = useRef<any>(null);
 
+  const fade = useSharedValue(0);
   const pulse = useSharedValue(0);
-  useEffect(() => {
-    pulse.value = withRepeat(withTiming(1, { duration: 1200 }), -1, true);
-  }, [pulse]);
 
+  useEffect(() => {
+    fade.value = withTiming(1, { duration: 450, easing: Easing.out(Easing.cubic) });
+    pulse.value = withRepeat(withTiming(1, { duration: 1200, easing: Easing.inOut(Easing.ease) }), -1, true);
+  }, [fade, pulse]);
+
+  const fadeStyle = useAnimatedStyle(() => ({ opacity: fade.value }));
   const dotStyle = useAnimatedStyle(() => ({
     opacity: 0.35 + pulse.value * 0.65,
     transform: [{ scale: 1 + pulse.value * 0.35 }],
@@ -61,18 +71,27 @@ export default function ActiveRide() {
 
   const start = useCallback(async () => {
     const uid = await getUserId();
-    const r = await api.startRide(uid);
-    setRide(r);
-    startedAtRef.current = Date.now();
+    // Resume existing active ride if any, else create new
+    let current: Ride | null = null;
+    try {
+      const list = await api.listRides(uid);
+      current = list.find((r) => r.status === "active") ?? null;
+    } catch {}
+    if (!current) {
+      current = await api.startRide(uid);
+    }
+    setRide(current);
+    startedAtRef.current = Date.now() - new Date().getTimezoneOffset() * 0; // just use now
+    // For a resumed ride, compute duration from started_at
+    const startedMs = new Date(current.started_at).getTime();
+    startedAtRef.current = startedMs;
+
     tickRef.current = setInterval(() => {
       setDuration((Date.now() - startedAtRef.current) / 1000);
     }, 500);
+
     subRef.current = await Location.watchPositionAsync(
-      {
-        accuracy: Location.Accuracy.BestForNavigation,
-        distanceInterval: 5,
-        timeInterval: 2000,
-      },
+      { accuracy: Location.Accuracy.BestForNavigation, distanceInterval: 5, timeInterval: 2000 },
       (loc) => {
         const p: TrackPoint = {
           lat: loc.coords.latitude,
@@ -80,6 +99,8 @@ export default function ActiveRide() {
           speed: Math.max(0, loc.coords.speed ?? 0),
           timestamp: new Date(loc.timestamp).toISOString(),
         };
+        const acc = loc.coords.accuracy ?? 999;
+        setGps(acc <= 30 ? "connected" : "weak");
         setTrack((prev) => {
           const next = [...prev, p];
           if (prev.length > 0) {
@@ -89,16 +110,26 @@ export default function ActiveRide() {
           return next;
         });
         setSpeed(p.speed ?? 0);
-        setMaxSpeed((m) => Math.max(m, p.speed ?? 0));
       }
     );
-  }, []);
+
+    // Crash detection
+    Accelerometer.setUpdateInterval(200);
+    accelRef.current = Accelerometer.addListener(({ x, y, z }) => {
+      const mag = Math.sqrt(x * x + y * y + z * z);
+      if (mag > 3.0) {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
+        router.push({ pathname: "/sos", params: { trigger: "crash", ride_id: current!.id } });
+      }
+    });
+  }, [router]);
 
   useEffect(() => {
     start();
     return () => {
       if (subRef.current) subRef.current.remove();
       if (tickRef.current) clearInterval(tickRef.current);
+      if (accelRef.current) accelRef.current.remove();
     };
   }, [start]);
 
@@ -106,37 +137,41 @@ export default function ActiveRide() {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     if (tickRef.current) clearInterval(tickRef.current);
     if (subRef.current) subRef.current.remove();
+    if (accelRef.current) accelRef.current.remove();
     subRef.current = null;
     tickRef.current = null;
+    accelRef.current = null;
     if (!ride) {
       router.back();
       return;
     }
     const dur = (Date.now() - startedAtRef.current) / 1000;
     const avg = track.length > 1 && dur > 0 ? distance / dur : 0;
+    const maxSp = track.reduce((m, t) => Math.max(m, t.speed ?? 0), 0);
     try {
       await api.endRide(ride.id, {
         distance_m: distance,
         duration_s: dur,
-        max_speed: maxSpeed,
+        max_speed: maxSp,
         avg_speed: avg,
         track,
       });
     } catch {}
     router.replace("/history");
-  }, [ride, distance, maxSpeed, track, router]);
+  }, [ride, distance, track, router]);
 
-  const triggerSos = () => {
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+  const openSos = () => {
     router.push({ pathname: "/sos", params: { trigger: "manual", ride_id: ride?.id ?? "" } });
   };
 
   const kmh = (speed * 3.6).toFixed(0);
   const km = (distance / 1000).toFixed(2);
+  const gpsLabel = gps === "connected" ? "Connected" : gps === "weak" ? "Weak Signal" : gps === "off" ? "Off" : "Searching...";
+  const gpsColor = gps === "connected" ? colors.brand : gps === "weak" ? colors.warning : colors.onSurfaceTertiary;
 
   return (
-    <View testID="active-ride-screen" style={styles.screen}>
-      {/* Guardian header - fixed at top */}
+    <Animated.View testID="active-ride-screen" style={[styles.screen, fadeStyle]}>
+      {/* Header banner */}
       <View style={[styles.headerWrap, { paddingTop: insets.top + spacing.sm }]}>
         <View testID="guardian-banner" style={styles.banner}>
           <Animated.View style={[styles.bannerDot, dotStyle]} />
@@ -144,50 +179,40 @@ export default function ActiveRide() {
             <Text style={styles.bannerTitle}>Guardian Active</Text>
             <Text style={styles.bannerSub}>Monitoring your journey</Text>
           </View>
-          <Pressable onPress={stop} style={styles.endPill} testID="end-ride-button">
-            <Ionicons name="stop" size={14} color={colors.onSurface} />
-            <Text style={styles.endPillText}>End</Text>
-          </Pressable>
         </View>
       </View>
 
-      {/* Speed & metrics */}
+      {/* Body */}
       <View style={styles.body}>
         <Text style={styles.kicker}>CURRENT SPEED</Text>
-        <Text testID="speed-value" style={styles.speedBig}>
-          {kmh}
-        </Text>
+        <Text testID="speed-value" style={styles.speedBig}>{kmh}</Text>
         <Text style={styles.speedUnit}>km/h</Text>
 
         <View style={styles.metricsRow}>
-          <Metric testID="metric-distance" label="Distance" value={`${km}`} unit="km" />
           <Metric testID="metric-duration" label="Duration" value={fmtDur(duration)} />
-          <Metric
-            testID="metric-max"
-            label="Max"
-            value={`${(maxSpeed * 3.6).toFixed(0)}`}
-            unit="km/h"
-          />
+          <View style={styles.metricDivider} />
+          <Metric testID="metric-distance" label="Distance" value={km} unit="km" />
         </View>
 
-        <View style={styles.pointsRow}>
-          <Ionicons name="navigate-circle-outline" size={14} color={colors.brand} />
-          <Text style={styles.pointsText}>{track.length} GPS points logged</Text>
+        <View testID="active-gps-status" style={[styles.gpsChip, { borderColor: gpsColor }]}>
+          <Ionicons name="location" size={12} color={gpsColor} />
+          <Text style={[styles.gpsText, { color: gpsColor }]}>GPS: {gpsLabel}</Text>
         </View>
       </View>
 
-      {/* Fixed SOS at bottom */}
-      <View style={[styles.sosDock, { paddingBottom: Math.max(insets.bottom, spacing.lg) }]}>
+      {/* Bottom actions */}
+      <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, spacing.lg) }]}>
+        <SosHoldButton testID="ride-sos-button" onActivate={openSos} />
         <Pressable
-          testID="ride-sos-button"
-          onPress={triggerSos}
-          style={({ pressed }) => [styles.sosBtn, pressed && { opacity: 0.9 }]}
+          testID="end-ride-button"
+          onPress={stop}
+          style={({ pressed }) => [styles.endBtn, pressed && { opacity: 0.9, transform: [{ scale: 0.99 }] }]}
         >
-          <Ionicons name="alert-circle" size={26} color={colors.onSurface} />
-          <Text style={styles.sosText}>EMERGENCY SOS</Text>
+          <Ionicons name="stop" size={18} color={colors.onSurface} />
+          <Text style={styles.endText}>End Ride</Text>
         </Pressable>
       </View>
-    </View>
+    </Animated.View>
   );
 }
 
@@ -215,10 +240,7 @@ function Metric({
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.surface },
-  headerWrap: {
-    paddingHorizontal: spacing.lg,
-    paddingBottom: spacing.md,
-  },
+  headerWrap: { paddingHorizontal: spacing.lg, paddingBottom: spacing.md },
   banner: {
     flexDirection: "row",
     alignItems: "center",
@@ -229,36 +251,14 @@ const styles = StyleSheet.create({
     borderColor: colors.brandTertiary,
     padding: spacing.md,
   },
-  bannerDot: {
-    width: 12,
-    height: 12,
-    borderRadius: 999,
-    backgroundColor: colors.brand,
-  },
+  bannerDot: { width: 12, height: 12, borderRadius: 999, backgroundColor: colors.brand },
   bannerTitle: {
     color: colors.onSurface,
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: "800",
     letterSpacing: -0.2,
   },
   bannerSub: { color: colors.onBrandTertiary, fontSize: 12, marginTop: 2 },
-  endPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: radius.pill,
-    backgroundColor: colors.surfaceTertiary,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  endPillText: {
-    color: colors.onSurface,
-    fontSize: 12,
-    fontWeight: "700",
-    letterSpacing: 0.5,
-  },
   body: {
     flex: 1,
     alignItems: "center",
@@ -273,9 +273,9 @@ const styles = StyleSheet.create({
   },
   speedBig: {
     color: colors.onSurface,
-    fontSize: 140,
+    fontSize: 156,
     fontWeight: "800",
-    letterSpacing: -6,
+    letterSpacing: -8,
     marginTop: spacing.xs,
   },
   speedUnit: {
@@ -283,22 +283,26 @@ const styles = StyleSheet.create({
     fontSize: 15,
     letterSpacing: 3,
     fontWeight: "700",
-    marginTop: -12,
+    marginTop: -16,
   },
   metricsRow: {
     flexDirection: "row",
-    justifyContent: "space-between",
+    alignItems: "stretch",
+    marginTop: spacing.xxl,
     width: "100%",
-    marginTop: spacing.xl,
     borderTopWidth: 1,
     borderTopColor: colors.border,
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
     paddingVertical: spacing.md,
   },
-  metric: { alignItems: "center", flex: 1 },
-  metricValue: { color: colors.onSurface, fontSize: 20, fontWeight: "800" },
-  metricUnit: { color: colors.onSurfaceTertiary, fontSize: 10, fontWeight: "700" },
+  metricDivider: {
+    width: StyleSheet.hairlineWidth,
+    backgroundColor: colors.border,
+  },
+  metric: { alignItems: "center", flex: 1, paddingVertical: 4 },
+  metricValue: { color: colors.onSurface, fontSize: 22, fontWeight: "800" },
+  metricUnit: { color: colors.onSurfaceTertiary, fontSize: 11, fontWeight: "700" },
   metricLabel: {
     color: colors.onSurfaceTertiary,
     fontSize: 10,
@@ -307,38 +311,36 @@ const styles = StyleSheet.create({
     marginTop: 4,
     textTransform: "uppercase",
   },
-  pointsRow: {
+  gpsChip: {
     marginTop: spacing.lg,
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 6,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    backgroundColor: colors.surfaceSecondary,
   },
-  pointsText: { color: colors.onSurfaceTertiary, fontSize: 12 },
-  sosDock: {
+  gpsText: { fontSize: 12, fontWeight: "700", letterSpacing: 0.3 },
+  footer: {
     paddingHorizontal: spacing.lg,
     paddingTop: spacing.md,
-    backgroundColor: colors.surface,
+    gap: spacing.sm,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: colors.border,
+    backgroundColor: colors.surface,
   },
-  sosBtn: {
-    height: 76,
+  endBtn: {
+    height: 56,
     borderRadius: radius.lg,
-    backgroundColor: colors.error,
+    backgroundColor: colors.surfaceTertiary,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: spacing.md,
-    shadowColor: colors.error,
-    shadowOpacity: 0.4,
-    shadowRadius: 24,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 10,
+    gap: spacing.sm,
   },
-  sosText: {
-    color: colors.onSurface,
-    fontSize: 18,
-    fontWeight: "800",
-    letterSpacing: 3,
-  },
+  endText: { color: colors.onSurface, fontSize: 14, fontWeight: "700", letterSpacing: 1 },
 });

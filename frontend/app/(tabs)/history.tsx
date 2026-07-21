@@ -19,11 +19,12 @@ function fmtDur(sec: number) {
 
 function fmtDate(iso: string) {
   const d = new Date(iso);
-  return (
-    d.toLocaleDateString(undefined, { month: "short", day: "numeric" }) +
-    " · " +
-    d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })
-  );
+  return d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+}
+
+function fmtTime(iso: string) {
+  const d = new Date(iso);
+  return d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 }
 
 export default function HistoryScreen() {
@@ -90,33 +91,39 @@ export default function HistoryScreen() {
           const outcome = item.outcome ?? "safe";
           const badge =
             outcome === "crash"
-              ? { label: "CRASH DETECTED", bg: "#3B0A0A", fg: colors.error, border: "#7F1D1D", icon: "warning" as const }
+              ? { label: "Crash Detected", dot: colors.error, bg: "#2A0808", border: "#7F1D1D", fg: colors.error }
               : outcome === "sos"
-              ? { label: "SOS TRIGGERED", bg: "#3B2A0A", fg: colors.warning, border: "#78350F", icon: "alert-circle" as const }
-              : { label: "SAFE RIDE", bg: "#07271E", fg: colors.brand, border: colors.brandTertiary, icon: "shield-checkmark" as const };
+              ? { label: "SOS Triggered", dot: "#F97316", bg: "#2A1A08", border: "#78350F", fg: colors.warning }
+              : { label: "Safe Ride", dot: colors.brand, bg: "#07271E", border: colors.brandTertiary, fg: colors.brand };
           return (
             <Pressable
               testID={`ride-item-${item.id}`}
               onPress={() => router.push({ pathname: "/ride/[id]", params: { id: item.id } })}
-              style={({ pressed }) => [styles.rideItem, pressed && { opacity: 0.85 }]}
+              style={({ pressed }) => [styles.rideItem, pressed && styles.rideItemPressed]}
             >
-              <View style={styles.rideThumb}>
-                <Ionicons name={badge.icon} size={20} color={badge.fg} />
+              <View
+                testID={`ride-badge-${item.id}`}
+                style={[styles.badge, { backgroundColor: badge.bg, borderColor: badge.border }]}
+              >
+                <View style={[styles.badgeDot, { backgroundColor: badge.dot }]} />
+                <Text style={[styles.badgeText, { color: badge.fg }]}>{badge.label}</Text>
               </View>
-              <View style={{ flex: 1 }}>
-                <View
-                  testID={`ride-badge-${item.id}`}
-                  style={[styles.badge, { backgroundColor: badge.bg, borderColor: badge.border }]}
-                >
-                  <Text style={[styles.badgeText, { color: badge.fg }]}>{badge.label}</Text>
-                </View>
+              <View style={styles.rideDateRow}>
                 <Text style={styles.rideDate}>{fmtDate(item.started_at)}</Text>
-                <Text style={styles.rideStats}>
-                  {(item.distance_m / 1000).toFixed(2)} km · {fmtDur(item.duration_s)} ·{" "}
-                  {(item.max_speed * 3.6).toFixed(0)} km/h max
-                </Text>
+                <Text style={styles.rideDot}>·</Text>
+                <Text style={styles.rideTime}>{fmtTime(item.started_at)}</Text>
               </View>
-              <Ionicons name="chevron-forward" size={18} color={colors.onSurfaceTertiary} />
+              <View style={styles.rideStatsRow}>
+                <View style={styles.statItem}>
+                  <Ionicons name="navigate" size={14} color={colors.onSurfaceTertiary} />
+                  <Text style={styles.statText}>{(item.distance_m / 1000).toFixed(2)} km</Text>
+                </View>
+                <View style={styles.statDivider} />
+                <View style={styles.statItem}>
+                  <Ionicons name="time" size={14} color={colors.onSurfaceTertiary} />
+                  <Text style={styles.statText}>{fmtDur(item.duration_s)}</Text>
+                </View>
+              </View>
             </Pressable>
           );
         }}
@@ -187,36 +194,53 @@ const styles = StyleSheet.create({
   emptyTitle: { color: colors.onSurface, fontSize: 16, fontWeight: "700" },
   emptySub: { color: colors.onSurfaceTertiary, fontSize: 13, textAlign: "center" },
   rideItem: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.md,
-    padding: spacing.md,
-    borderRadius: radius.md,
+    padding: spacing.lg,
+    borderRadius: radius.lg,
     backgroundColor: colors.surfaceSecondary,
     borderWidth: 1,
     borderColor: colors.border,
     marginBottom: spacing.sm,
+    gap: 8,
   },
-  rideThumb: {
-    width: 44,
-    height: 44,
-    borderRadius: radius.md,
-    backgroundColor: colors.surfaceTertiary,
+  rideItemPressed: {
+    opacity: 0.85,
+    transform: [{ scale: 0.995 }],
+  },
+  rideDateRow: {
+    flexDirection: "row",
+    alignItems: "baseline",
+    gap: 6,
+  },
+  rideDate: { color: colors.onSurface, fontSize: 16, fontWeight: "700" },
+  rideDot: { color: colors.onSurfaceTertiary, fontSize: 14 },
+  rideTime: { color: colors.onSurfaceSecondary, fontSize: 14, fontWeight: "600" },
+  rideStatsRow: {
+    flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center",
+    gap: spacing.md,
+    marginTop: 2,
   },
-  rideDate: { color: colors.onSurface, fontSize: 14, fontWeight: "700", marginTop: 6 },
-  rideStats: { color: colors.onSurfaceTertiary, fontSize: 12, marginTop: 2 },
+  statItem: { flexDirection: "row", alignItems: "center", gap: 4 },
+  statText: { color: colors.onSurfaceSecondary, fontSize: 13, fontWeight: "600" },
+  statDivider: {
+    width: StyleSheet.hairlineWidth,
+    height: 14,
+    backgroundColor: colors.border,
+  },
   badge: {
     alignSelf: "flex-start",
-    paddingHorizontal: 8,
-    paddingVertical: 3,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
     borderRadius: radius.pill,
     borderWidth: 1,
   },
+  badgeDot: { width: 6, height: 6, borderRadius: 999 },
   badgeText: {
-    fontSize: 9,
+    fontSize: 11,
     fontWeight: "800",
-    letterSpacing: 1.2,
+    letterSpacing: 0.4,
   },
 });

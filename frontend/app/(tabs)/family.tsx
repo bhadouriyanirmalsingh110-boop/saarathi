@@ -21,7 +21,7 @@ import { api, Contact } from "@/src/api";
 import { colors, radius, spacing } from "@/src/theme";
 import { getUserId } from "@/src/user";
 
-const RELATIONS = ["Father", "Mother", "Wife", "Husband", "Child", "Friend", "Other"];
+const RELATIONS = ["Father", "Mother", "Wife", "Husband", "Child", "Brother", "Sister", "Friend", "Other"];
 
 export default function FamilyScreen() {
   const insets = useSafeAreaInsets();
