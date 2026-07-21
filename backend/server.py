@@ -224,15 +224,27 @@ class RideWithStatus(Ride):
 @api_router.get("/rides/{user_id}", response_model=List[RideWithStatus])
 async def list_rides(user_id: str):
     docs = await db.rides.find({"user_id": user_id}, {"_id": 0}).sort("started_at", -1).to_list(500)
+    if not docs:
+        return []
+    ride_ids = [d["id"] for d in docs]
+    # Single query: fetch all SOS events for these rides
+    events = await db.sos_events.find(
+        {"user_id": user_id, "ride_id": {"$in": ride_ids}},
+        {"_id": 0, "ride_id": 1, "trigger": 1},
+    ).to_list(None)
+    by_ride: dict[str, list[str]] = {}
+    for ev in events:
+        rid = ev.get("ride_id")
+        if not rid:
+            continue
+        by_ride.setdefault(rid, []).append(ev.get("trigger", ""))
     rides = []
     for d in docs:
-        sos_events = await db.sos_events.find(
-            {"user_id": user_id, "ride_id": d["id"]}, {"_id": 0}
-        ).to_list(20)
+        triggers = by_ride.get(d["id"], [])
         outcome = "safe"
-        if any(ev.get("trigger") == "crash" for ev in sos_events):
+        if "crash" in triggers:
             outcome = "crash"
-        elif any(ev.get("trigger") == "manual" for ev in sos_events):
+        elif "manual" in triggers:
             outcome = "sos"
         rides.append(RideWithStatus(**d, outcome=outcome))
     return rides
